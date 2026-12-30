@@ -1,0 +1,52 @@
+# Looks for new songs on our YouTube channel and publishes the page (privacy policy + song list).
+name: songs
+on:
+  schedule:
+    - cron: '23 */3 * * *'
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: songs
+jobs:
+  songs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Look for new songs
+        id: look
+        continue-on-error: true   # the privacy page must go out even when YouTube does not answer
+        run: |
+          pip install -q "pillow>=11,<13"
+          python update_songs.py
+      - name: Save what changed
+        id: save
+        run: |
+          git add songs
+          if git diff --cached --quiet; then echo "changed=no" >> "$GITHUB_OUTPUT"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qm "Songs from the channel"
+          git push -q
+          echo "changed=yes" >> "$GITHUB_OUTPUT"
+      - name: Pack the page
+        if: steps.save.outputs.changed == 'yes' || github.event_name != 'schedule'
+        run: mkdir _site && cp -r index.html songs _site/
+      - uses: actions/configure-pages@v6
+        if: steps.save.outputs.changed == 'yes' || github.event_name != 'schedule'
+      - uses: actions/upload-pages-artifact@v5
+        if: steps.save.outputs.changed == 'yes' || github.event_name != 'schedule'
+      - uses: actions/deploy-pages@v5
+        id: deploy
+        if: steps.save.outputs.changed == 'yes' || github.event_name != 'schedule'
+      - name: Say so if YouTube did not answer
+        if: steps.look.outcome == 'failure'
+        run: exit 1
